@@ -44,12 +44,12 @@ function parseCondition (condition, onPool) {
     case 'minecraft:all_of': // 1.20.3+
       lootCondition.terms = []
       for (const term of condition.terms) {
-        lootCondition.terms.push(parseCondition(term))
+        lootCondition.terms.push(parseCondition(term, onPool))
       }
       break
 
     case 'minecraft:inverted':
-      lootCondition.term = parseCondition(condition.term)
+      lootCondition.term = parseCondition(condition.term, onPool)
       break
 
     case 'minecraft:reference':
@@ -243,24 +243,28 @@ class LootItemDrop {
   }
 
   estimateDropChance (looting = 0, luck = 0) {
-    const myWeight = Math.floor(this.weight + (this.quality * luck))
+    const myWeight = Math.max(0, Math.floor(this.weight + (this.quality * luck)))
 
     let maxWeight = 0
-    for (const sib of this.siblings) maxWeight += Math.floor(sib.weight + (sib.quality * luck))
+    for (const sib of this.siblings) {
+      maxWeight += Math.max(0, Math.floor(sib.weight + (sib.quality * luck)))
+    }
+
+    if (maxWeight <= 0 || myWeight <= 0) return 0
 
     const individualChance = myWeight / maxWeight
     let chance = 1
 
     for (const condition of this.conditions) {
       if (condition.type === 'minecraft:random_chance') {
-        chance *= condition.chance
+        chance *= Math.min(1, Math.max(0, condition.chance))
       }
 
       if (condition.type === 'minecraft:random_chance_with_looting') {
         let lootValue = looting
         if (condition.onPool) lootValue /= individualChance
 
-        chance *= condition.chance + condition.looting_multiplier * lootValue
+        chance *= Math.min(1, Math.max(0, condition.chance + condition.looting_multiplier * lootValue))
       }
 
       if (condition.type === 'minecraft:random_chance_with_enchanted_bonus') { // 1.21+: replaces random_chance_with_looting
@@ -268,11 +272,11 @@ class LootItemDrop {
         const bonus = condition.enchanted_chance
         let value = base
         if (looting > 0 && bonus && typeof bonus === 'object' && bonus.type === 'minecraft:linear') value = (bonus.base ?? base) + (bonus.per_level_above_first ?? 0) * (looting - 1)
-        chance *= value
+        chance *= Math.min(1, Math.max(0, value))
       }
     }
 
-    return chance * individualChance
+    return Math.min(1, Math.max(0, chance * individualChance))
   }
 
   getRequiredBlockAge () {
@@ -322,9 +326,11 @@ class LootItemDrop {
         if (typeof func.count === 'number') {
           count[0] += func.count * looting
           count[1] += func.count * looting
-        } else {
-          count[0] += func.count.min * looting
-          count[1] += func.count.max * looting
+        } else if (func.count && typeof func.count === 'object') {
+          const lo = typeof func.count.min === 'number' ? func.count.min : (func.count.value ?? 0)
+          const hi = typeof func.count.max === 'number' ? func.count.max : (func.count.value ?? lo)
+          count[0] += lo * looting
+          count[1] += hi * looting
         }
 
         if (func.limit > 0) {
@@ -385,6 +391,9 @@ class LootCondition {
   }
 
   isSilkTouch () {
+    if ((this.type === 'minecraft:alternative' || this.type === 'minecraft:any_of' || this.type === 'minecraft:all_of') && Array.isArray(this.terms)) {
+      return this.terms.some(term => term.isSilkTouch())
+    }
     if (this.type !== 'minecraft:match_tool') return false
     if (!this.predicate) return false
     // 1.13 .. 1.20.6: predicate.enchantments[].enchantment; 1.21+: predicate.predicates['minecraft:enchantments'][].enchantments

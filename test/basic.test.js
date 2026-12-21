@@ -65,4 +65,70 @@ describe('loot table formats', () => {
     const [d] = drops({ pools: [{ rolls: 1, entries: [{ type: 'minecraft:item', name: 'minecraft:rotten_flesh', functions: [{ function: 'minecraft:set_count', count: { min: 0, max: 2 } }, { function: 'minecraft:looting_enchant', count: { min: 0, max: 1 } }] }] }] })
     assert.deepStrictEqual(d.range, [0, 2])
   })
+
+  it('detects silk touch inside composite any_of/alternative conditions and forwards onPool', () => {
+    const table = {
+      pools: [{
+        rolls: 1,
+        conditions: [{
+          condition: 'minecraft:any_of',
+          terms: [{ condition: 'minecraft:survives_explosion' }]
+        }],
+        entries: [{
+          type: 'minecraft:alternatives',
+          children: [
+            {
+              type: 'minecraft:item',
+              name: 'minecraft:oak_leaves',
+              conditions: [{
+                condition: 'minecraft:any_of',
+                terms: [
+                  { condition: 'minecraft:match_tool', predicate: { items: ['minecraft:shears'] } },
+                  { condition: 'minecraft:match_tool', predicate: { enchantments: [{ enchantment: 'minecraft:silk_touch', levels: { min: 1 } }] } }
+                ]
+              }]
+            },
+            { type: 'minecraft:item', name: 'minecraft:oak_sapling' }
+          ]
+        }]
+      }]
+    }
+    const [leaves, sapling] = getPotentialDrops(table)
+    assert.strictEqual(leaves.requiresSilkTouch(), true)
+    assert.strictEqual(sapling.requiresNoSilkTouch(), true)
+    const poolCond = leaves.conditions.find(c => c.onPool)
+    assert.strictEqual(poolCond.terms[0].onPool, true)
+  })
+
+  it('supports constant number providers in enchanted_count_increase and clamps non-positive pool weights', () => {
+    const table = {
+      pools: [{
+        rolls: 1,
+        entries: [
+          {
+            type: 'minecraft:item',
+            name: 'minecraft:blaze_rod',
+            weight: 1,
+            quality: 2,
+            functions: [
+              { function: 'minecraft:set_count', count: { type: 'minecraft:constant', value: 1 } },
+              { function: 'minecraft:enchanted_count_increase', count: { type: 'minecraft:constant', value: 1 } }
+            ],
+            conditions: [
+              { condition: 'minecraft:random_chance_with_looting', chance: 0.8, looting_multiplier: 0.5 }
+            ]
+          },
+          { type: 'minecraft:item', name: 'minecraft:coal', weight: 1, quality: 0 }
+        ]
+      }]
+    }
+    const [rod, coal] = getPotentialDrops(table)
+    assert.deepStrictEqual(rod.getStackSizeRange(0, 0), [1, 1])
+    assert.deepStrictEqual(rod.getStackSizeRange(0, 3), [4, 4])
+    // Negative luck drives rod effective weight to 0 while coal stays at 1
+    assert.strictEqual(rod.estimateDropChance(0, -2), 0)
+    assert.strictEqual(coal.estimateDropChance(0, -2), 1)
+    // High looting clamps conditional drop probability to <= 1
+    assert.strictEqual(rod.estimateDropChance(5, 0), 0.5)
+  })
 })
