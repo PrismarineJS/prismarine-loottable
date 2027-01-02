@@ -195,8 +195,7 @@ function getPotentialDrops (lootTable, mcVersion) {
  * @returns a List of prismarine items.
  */
 function generateLoot (lootTable, options = {}) {
-  // TODO
-  return []
+  return require('./lib/generateLoot')(lootTable, options)
 }
 
 class LootItemDrop {
